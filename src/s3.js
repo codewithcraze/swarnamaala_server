@@ -28,6 +28,7 @@ const EXT_BY_TYPE = {
   "image/png": "png",
   "image/webp": "webp",
   "image/gif": "gif",
+  "application/pdf": "pdf",
 };
 
 export const EXT_BY_CONTENT_TYPE = EXT_BY_TYPE;

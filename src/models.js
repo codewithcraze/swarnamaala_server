@@ -42,6 +42,9 @@ const AdminNoteSchema = new Schema(
 const OrderSchema = new Schema(
   {
     user: { type: Schema.Types.ObjectId, ref: "User", index: true },
+    // Name from the photo page for Meesho/Flipkart/Amazon orders that have no
+    // account yet (the admin creates one with "Generate credentials").
+    customerName: String,
     product: String,
     quantity: Number,
     unitLabel: String,
@@ -61,6 +64,15 @@ const OrderSchema = new Schema(
     externalOrderId: String,
     // Sales agent who took this order (set from the CRM).
     agent: { type: Schema.Types.ObjectId, ref: "Agent", index: true, default: null },
+    // "manual" for orders typed in from the CRM's Manual orders section. These
+    // are kept out of the main Orders list.
+    entry: { type: String, index: true },
+    // Phone for manual orders without an account (name is in customerName).
+    customerPhone: String,
+    // Shipping label PDF uploaded with a manual order (S3 proxy URL).
+    labelUrl: String,
+    // Admin email that created a manual order.
+    createdBy: String,
     images: [String],
     note: String,
     // Legacy single internal note. Kept so old orders still show it; new notes
@@ -185,6 +197,8 @@ const AgentSchema = new Schema(
   {
     name: { type: String, required: true, trim: true },
     phone: { type: String, trim: true },
+    email: { type: String, trim: true, lowercase: true },
+    notes: { type: String, trim: true },
     active: { type: Boolean, default: true },
   },
   { timestamps: true }

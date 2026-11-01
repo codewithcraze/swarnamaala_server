@@ -106,6 +106,26 @@ export function passwordResetEmail({ name, email, password, siteUrl }) {
   return { subject, html };
 }
 
+// Sent when an admin creates a login for a marketplace customer from the CRM.
+export function credentialsEmail({ name, email, password, siteUrl, platform, externalOrderId }) {
+  const site = String(siteUrl || "https://www.swarnamaala.in").replace(/\/$/, "");
+  const subject = `Your ${BRAND} account is ready`;
+  const orderLine = externalOrderId
+    ? `<p>We've linked your ${escapeHtml(platform || "")} order <strong>${escapeHtml(externalOrderId)}</strong> to it, so you can view it and change your photos until it ships.</p>`
+    : "";
+  const html = SHELL(`
+    <p>Hi ${escapeHtml(name) || "there"},</p>
+    <p>We've created a ${BRAND} account for you.</p>
+    ${orderLine}
+    <table style="border-collapse:collapse;margin:12px 0">
+      <tr><td style="padding:4px 12px 4px 0;color:#666">Email</td><td style="padding:4px 0"><strong>${escapeHtml(email)}</strong></td></tr>
+      <tr><td style="padding:4px 12px 4px 0;color:#666">Password</td><td style="padding:4px 0"><strong style="font-family:monospace;font-size:16px;letter-spacing:1px">${escapeHtml(password)}</strong></td></tr>
+    </table>
+    <p><a href="${site}/signin?redirect=/orders" style="display:inline-block;background:#b8860b;color:#fff;padding:10px 18px;border-radius:6px;text-decoration:none">Sign in to my orders</a></p>
+  `);
+  return { subject, html };
+}
+
 // Friendly label for each order status.
 const STATUS_COPY = {
   pending: "received and is awaiting processing",

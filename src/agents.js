@@ -6,6 +6,25 @@ import { requireAdmin } from "./auth.js";
 
 const isId = (v) => mongoose.isValidObjectId(v);
 const clip = (v, max) => String(v ?? "").trim().slice(0, max);
+const PHONE_RX = /^\+?[0-9][0-9\s-]{6,16}$/;
+const EMAIL_RX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+// Optional contact fields (only those present in the body are returned).
+function contactFields(b) {
+  const fields = {};
+  if (b.phone !== undefined) {
+    const phone = clip(b.phone, 20);
+    if (phone && !PHONE_RX.test(phone)) return { error: "Enter a valid phone number." };
+    fields.phone = phone;
+  }
+  if (b.email !== undefined) {
+    const email = clip(b.email, 200).toLowerCase();
+    if (email && !EMAIL_RX.test(email)) return { error: "Enter a valid email address." };
+    fields.email = email;
+  }
+  if (b.notes !== undefined) fields.notes = clip(b.notes, 1000);
+  return { fields };
+}
 
 // Order counts per agent: total, paid, delivered, and revenue (excl. cancelled).
 async function agentCounts() {
@@ -49,9 +68,12 @@ export function registerAgentRoutes(app) {
 
   app.post("/api/agents", requireAdmin, async (req, res) => {
     try {
-      const name = clip(req.body?.name, 80);
+      const b = req.body || {};
+      const name = clip(b.name, 80);
       if (!name) return res.status(400).json({ error: "Enter the agent's name." });
-      const agent = await Agent.create({ name, phone: clip(req.body?.phone, 20) || undefined });
+      const contact = contactFields(b);
+      if (contact.error) return res.status(400).json({ error: contact.error });
+      const agent = await Agent.create({ name, ...contact.fields });
       res.json({ agent: { ...agent.toObject(), stats: { orders: 0, paid: 0, delivered: 0, revenue: 0 } } });
     } catch (err) {
       if (err?.code === 11000) return res.status(409).json({ error: "An agent with this name already exists." });
@@ -69,7 +91,9 @@ export function registerAgentRoutes(app) {
         update.name = clip(b.name, 80);
         if (!update.name) return res.status(400).json({ error: "Enter the agent's name." });
       }
-      if (b.phone !== undefined) update.phone = clip(b.phone, 20);
+      const contact = contactFields(b);
+      if (contact.error) return res.status(400).json({ error: contact.error });
+      Object.assign(update, contact.fields);
       if (b.active !== undefined) update.active = !!b.active;
       const agent = await Agent.findByIdAndUpdate(req.params.id, update, { new: true }).lean();
       if (!agent) return res.status(404).json({ error: "Agent not found." });

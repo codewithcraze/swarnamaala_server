@@ -7,12 +7,13 @@ import { User, Order, Blog, Coupon } from "./models.js";
 import { signAdminToken, requireAdmin } from "./auth.js";
 import { uploadBuffer, getS3Object, keyFromImageUrl, EXT_BY_CONTENT_TYPE, deleteImagesByUrl } from "./s3.js";
 import crypto from "node:crypto";
-import { sendMail, orderStatusEmail, passwordResetEmail, mailConfigured } from "./mail.js";
+import { sendMail, orderStatusEmail, passwordResetEmail, credentialsEmail, mailConfigured } from "./mail.js";
 import multer from "multer";
 // archiver v8 is pure ESM and exports format classes (no callable default).
 import { ZipArchive } from "archiver";
 import { registerCampaignRoutes } from "./campaigns.js";
 import { registerAgentRoutes } from "./agents.js";
+import { registerManualOrderRoutes, SEPARATE_ENTRIES } from "./manualOrders.js";
 import mongoose from "mongoose";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -151,7 +152,8 @@ app.get("/api/orders", requireAdmin, async (req, res) => {
   try {
     const { page, limit, skip } = parsePagination(req.query);
 
-    const filter = {};
+    // Manual and send-photos orders have their own CRM section (/api/manual-orders).
+    const filter = { entry: { $nin: SEPARATE_ENTRIES } };
     if (req.query.status) filter.status = String(req.query.status);
     if (req.query.paymentStatus) filter.paymentStatus = String(req.query.paymentStatus);
     // Order source: "website" (incl. older orders without a source) or a platform id.
@@ -395,8 +397,23 @@ app.patch("/api/orders/:id", requireAdmin, async (req, res) => {
       order.externalOrderId = clip(b.externalOrderId, 80).toUpperCase() || undefined;
     }
     const isWebsite = !order.source || order.source === "website";
-    if (!isWebsite && !order.externalOrderId) return bad("Marketplace orders need the platform order ID.");
+    // "self" orders (sold directly) have no platform order id.
+    if (!isWebsite && order.source !== "self" && !order.externalOrderId) {
+      return bad("Marketplace orders need the platform order ID.");
+    }
     if (isWebsite) order.externalOrderId = undefined;
+
+    // Customer name/phone stored on orders without an account.
+    if (b.customerName !== undefined) {
+      const v = clip(b.customerName, 120);
+      if (!v && order.entry === "manual") return bad("Customer name is required.");
+      order.customerName = v || undefined;
+    }
+    if (b.customerPhone !== undefined) {
+      const v = clip(b.customerPhone, 20);
+      if (v && !PHONE_RX.test(v)) return bad("Enter a valid phone number.");
+      order.customerPhone = v || undefined;
+    }
 
     if (b.shippingAddress !== undefined) {
       const a = b.shippingAddress || {};
@@ -470,6 +487,82 @@ app.patch("/api/users/:id", requireAdmin, async (req, res) => {
   }
 });
 
+// Referral code that isn't taken yet (same format as the main site).
+async function uniqueReferralCode() {
+  const chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  for (let attempt = 0; attempt < 8; attempt++) {
+    let code = "";
+    for (let i = 0; i < 7; i++) code += chars[crypto.randomInt(chars.length)];
+    if (!(await User.exists({ referralCode: code }))) return code;
+  }
+  return `R${Date.now().toString(36).toUpperCase()}`;
+}
+
+// Create a login for the customer of an order that has none yet (Meesho /
+// Flipkart / Amazon orders from the photo page). If the email already has an
+// account, the order is linked to it and no password is changed. A new
+// account gets a random password, emailed to the customer; if that email
+// can't be sent, nothing is saved.
+app.post("/api/orders/:id/credentials", requireAdmin, async (req, res) => {
+  const bad = (error, status = 400) => res.status(status).json({ error });
+  try {
+    const b = req.body || {};
+    const name = clip(b.name, 120);
+    const email = clip(b.email, 200).toLowerCase();
+    const phone = clip(b.phone, 20);
+    if (!name) return bad("Enter the customer's name.");
+    if (!EMAIL_RX.test(email)) return bad("Enter a valid email address.");
+    if (phone && !PHONE_RX.test(phone)) return bad("Enter a valid phone number.");
+
+    const order = await Order.findById(req.params.id);
+    if (!order) return bad("Order not found.", 404);
+    if (order.user) return bad("This order already has a customer login. Use Reset password instead.", 409);
+
+    const existing = await User.findOne({ email }).select("_id name email phone").lean();
+    if (existing) {
+      order.user = existing._id;
+      await order.save();
+      if (phone && !existing.phone) await User.updateOne({ _id: existing._id }, { $set: { phone } });
+      const user = { _id: existing._id, name: existing.name, email: existing.email, phone: existing.phone || phone };
+      return res.json({ ok: true, created: false, user });
+    }
+
+    if (!mailConfigured()) {
+      return bad("Email isn't set up on the server (MAIL_USER / APPPASSCODE), so the password can't be sent.", 503);
+    }
+    const password = generatePassword();
+    const user = await User.create({
+      name,
+      email,
+      phone: phone || undefined,
+      passwordHash: await bcrypt.hash(password, 12),
+      role: "user",
+      referralCode: await uniqueReferralCode(),
+    });
+    const { subject, html } = credentialsEmail({
+      name,
+      email,
+      password,
+      siteUrl: process.env.SITE_URL,
+      platform: order.source ? order.source.charAt(0).toUpperCase() + order.source.slice(1) : "",
+      externalOrderId: order.externalOrderId,
+    });
+    const sent = await sendMail({ to: email, subject, html });
+    if (!sent.ok) {
+      await User.deleteOne({ _id: user._id });
+      return bad("Couldn't send the email with the password, so no account was created. Try again.", 502);
+    }
+    order.user = user._id;
+    await order.save();
+    console.log(`[crm] credentials created for ${email} (order ${order._id}) by ${req.admin?.email}`);
+    res.json({ ok: true, created: true, user: { _id: user._id, name, email, phone } });
+  } catch (err) {
+    if (err?.code === 11000) return bad("Another account already uses this email.", 409);
+    console.error(err);
+    res.status(500).json({ error: "Failed to create the login." });
+  }
+});
+
 // What deleting a user would remove, so the CRM can warn before confirming.
 app.get("/api/users/:id/summary", requireAdmin, async (req, res) => {
   try {
@@ -514,6 +607,7 @@ app.delete("/api/users/:id", requireAdmin, async (req, res) => {
       }
       try {
         deletedImages += await deleteImagesByUrl(order.images);
+        if (order.labelUrl) await deleteImagesByUrl([order.labelUrl]);
       } catch (e) {
         console.error("user delete: image cleanup failed", e?.message || e);
       }
@@ -599,6 +693,7 @@ app.delete("/api/orders/:id", requireAdmin, async (req, res) => {
     let deletedImages = 0;
     try {
       deletedImages = await deleteImagesByUrl(order.images);
+      if (order.labelUrl) await deleteImagesByUrl([order.labelUrl]);
     } catch (e) {
       console.error("order delete: image cleanup failed", e?.message || e);
     }
@@ -926,6 +1021,7 @@ app.delete("/api/blogs/:id", requireAdmin, async (req, res) => {
 
 registerCampaignRoutes(app);
 registerAgentRoutes(app);
+registerManualOrderRoutes(app);
 
 connectDB(MONGODB_URI).then(() => {
   app.listen(PORT, () => console.log(`[crm] API listening on http://localhost:${PORT}`));
