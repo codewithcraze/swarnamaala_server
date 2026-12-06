@@ -280,6 +280,27 @@ app.patch("/api/orders/:id/payment", requireAdmin, async (req, res) => {
   }
 });
 
+// Fetch multiple orders by id in one call – used by the bulk print sheet.
+// POST /api/orders/bulk  { ids: ["id1", "id2", ...] }  (up to 200)
+app.post("/api/orders/bulk", requireAdmin, async (req, res) => {
+  try {
+    const ids = Array.isArray(req.body?.ids) ? req.body.ids : [];
+    if (ids.length === 0) return res.json({ orders: [] });
+    if (ids.length > 200) return res.status(400).json({ error: "At most 200 orders per bulk request." });
+    const validIds = ids.filter((id) => mongoose.isValidObjectId(id));
+    const orders = await Order.find({ _id: { $in: validIds } })
+      .populate("user", "name email phone")
+      .populate("agent", "name")
+      .lean();
+    // Return in the same order as requested.
+    const map = Object.fromEntries(orders.map((o) => [String(o._id), o]));
+    res.json({ orders: validIds.map((id) => map[id]).filter(Boolean) });
+  } catch (err) {
+    console.error(err);
+    res.status(500).json({ error: "Failed to load orders." });
+  }
+});
+
 // Get a single order (full detail for the order view page).
 app.get("/api/orders/:id", requireAdmin, async (req, res) => {
   try {
