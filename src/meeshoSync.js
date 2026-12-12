@@ -270,7 +270,16 @@ async function runSync() {
   };
 }
 
+// The backend only calls Meesho when MEESHO_SYNC_ENABLED=true in the env.
+// Leave it unset (or anything else) on servers Meesho blocks, e.g. production.
+export function meeshoSyncEnabled() {
+  return String(process.env.MEESHO_SYNC_ENABLED || "").trim().toLowerCase() === "true";
+}
+
 export function syncMeeshoOrders({ force = false } = {}) {
+  if (!meeshoSyncEnabled()) {
+    return Promise.resolve({ disabled: true, skipped: true, tokens: [], fetched: 0, matched: 0, unmatched: 0 });
+  }
   if (running) return running;
   if (!force && Date.now() - lastFinished < COOLDOWN_MS) {
     return Promise.resolve({ skipped: true, tokens: [], fetched: 0, matched: 0, unmatched: 0 });
@@ -282,6 +291,11 @@ export function syncMeeshoOrders({ force = false } = {}) {
 }
 
 export function registerMeeshoSyncRoutes(app) {
+  // Lets the CRM know whether this server syncs with Meesho at all.
+  app.get("/api/meesho/status", requireAdmin, (_req, res) => {
+    res.json({ enabled: meeshoSyncEnabled() });
+  });
+
   // POST /api/meesho/sync  { force?: boolean }
   // Without force, a sync that finished less than a minute ago is skipped.
   app.post("/api/meesho/sync", requireAdmin, async (req, res) => {
