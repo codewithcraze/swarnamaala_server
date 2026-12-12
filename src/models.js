@@ -71,6 +71,10 @@ const OrderSchema = new Schema(
     customerPhone: String,
     // Shipping label PDF uploaded with a manual order (S3 proxy URL).
     labelUrl: String,
+    // Fulfilment info pulled from the Meesho supplier panel (phase, AWB,
+    // packet id, label status, dispatch date...). Refreshed by the sync in
+    // meeshoSync.js; matched to this order by externalOrderId.
+    orderInfoFromSupplier: Schema.Types.Mixed,
     // Admin email that created a manual order.
     createdBy: String,
     images: [String],
@@ -217,6 +221,15 @@ const MeeshoTokenSchema = new Schema(
     active: { type: Boolean, default: true },
     createdBy: String,
     lastUsedAt: Date,
+    // Meesho supplier account the cookies belong to. If left empty, the sync
+    // reads them from the cookies (s_id, current_az_identifier).
+    supplierId: String,
+    identifier: String,
+    supplierName: String,
+    // Result of the last order sync that used this token.
+    lastSyncAt: Date,
+    lastSyncCount: Number,
+    lastError: String,
   },
   { timestamps: true }
 );

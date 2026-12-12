@@ -15,6 +15,7 @@ import { registerCampaignRoutes } from "./campaigns.js";
 import { registerAgentRoutes } from "./agents.js";
 import { registerManualOrderRoutes, SEPARATE_ENTRIES } from "./manualOrders.js";
 import { registerMeeshoTokenRoutes } from "./meeshoTokens.js";
+import { registerMeeshoSyncRoutes } from "./meeshoSync.js";
 import mongoose from "mongoose";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -1045,6 +1046,7 @@ registerCampaignRoutes(app);
 registerAgentRoutes(app);
 registerManualOrderRoutes(app);
 registerMeeshoTokenRoutes(app);
+registerMeeshoSyncRoutes(app);
 
 connectDB(MONGODB_URI).then(() => {
   app.listen(PORT, () => console.log(`[crm] API listening on http://localhost:${PORT}`));

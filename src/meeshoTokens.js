@@ -31,11 +31,37 @@ function decrypt(stored) {
   return Buffer.concat([d.update(data), d.final()]).toString("utf8");
 }
 
-// No format checks: the token is saved exactly as pasted (only leading and
-// trailing whitespace is trimmed). Empty input is the only thing rejected.
+// The token is saved exactly as pasted: no trimming, no format checks.
+// Only an empty (or whitespace-only) value is rejected.
 function cleanToken(raw) {
-  const t = String(raw ?? "").trim();
-  return t || null;
+  if (typeof raw !== "string" || !raw.trim()) return null;
+  return raw;
+}
+
+// Supplier account the token belongs to. These go into every Meesho request:
+// supplier_details { id, identifier, name }, the body "identifier", and the
+// "identifier" header. Returns { fields } or { error }. With partial=true
+// (editing), only the fields present in the body are checked.
+function supplierFields(b, partial = false) {
+  const fields = {};
+  const want = (k) => !partial || b[k] !== undefined;
+  if (want("supplierId")) {
+    const v = clip(b.supplierId, 30);
+    if (!v) return { error: "Enter the Supplier ID (e.g. 53329636)." };
+    if (!/^\d+$/.test(v)) return { error: "Supplier ID must be the number from Meesho (e.g. 53329636)." };
+    fields.supplierId = v;
+  }
+  if (want("identifier")) {
+    const v = clip(b.identifier, 60);
+    if (!v) return { error: "Enter the identifier (e.g. hdar4)." };
+    fields.identifier = v;
+  }
+  if (want("supplierName")) {
+    const v = clip(b.supplierName, 120);
+    if (!v) return { error: "Enter the supplier name (e.g. SWARNAMAsALA_HUB)." };
+    fields.supplierName = v;
+  }
+  return { fields };
 }
 
 const publicView = (t) => ({
@@ -45,6 +71,12 @@ const publicView = (t) => ({
   note: t.note,
   active: t.active,
   createdBy: t.createdBy,
+  supplierId: t.supplierId,
+  identifier: t.identifier,
+  supplierName: t.supplierName,
+  lastSyncAt: t.lastSyncAt,
+  lastSyncCount: t.lastSyncCount,
+  lastError: t.lastError,
   lastUsedAt: t.lastUsedAt,
   createdAt: t.createdAt,
   updatedAt: t.updatedAt,
@@ -57,7 +89,14 @@ export async function getMeeshoTokens({ onlyActive = true } = {}) {
   const out = [];
   for (const r of rows) {
     try {
-      out.push({ id: String(r._id), label: r.label, token: decrypt(r.tokenEnc) });
+      out.push({
+        id: String(r._id),
+        label: r.label,
+        token: decrypt(r.tokenEnc),
+        supplierId: r.supplierId,
+        identifier: r.identifier,
+        supplierName: r.supplierName,
+      });
     } catch {
       console.error(`[meesho] token "${r.label}" can't be decrypted (key changed?). Re-add it.`);
     }
@@ -87,6 +126,8 @@ export function registerMeeshoTokenRoutes(app) {
       if (!label) return res.status(400).json({ error: "Give the token a name, e.g. the Meesho account it belongs to." });
       const token = cleanToken(b.token);
       if (!token) return res.status(400).json({ error: "Paste the token." });
+      const supplier = supplierFields(b);
+      if (supplier.error) return res.status(400).json({ error: supplier.error });
 
       const doc = await MeeshoToken.create({
         label,
@@ -95,6 +136,7 @@ export function registerMeeshoTokenRoutes(app) {
         note: clip(b.note, 300) || undefined,
         active: b.active === undefined ? true : !!b.active,
         createdBy: req.admin?.email || "",
+        ...supplier.fields,
       });
       res.json({ token: publicView(doc.toObject()) });
     } catch (err) {
@@ -115,12 +157,16 @@ export function registerMeeshoTokenRoutes(app) {
         if (!update.label) return res.status(400).json({ error: "Give the token a name." });
       }
       if (b.note !== undefined) update.note = clip(b.note, 300);
+      const supplier = supplierFields(b, true);
+      if (supplier.error) return res.status(400).json({ error: supplier.error });
+      Object.assign(update, supplier.fields);
       if (b.active !== undefined) update.active = !!b.active;
       if (b.token) {
         const token = cleanToken(b.token);
         if (!token) return res.status(400).json({ error: "Paste the token." });
         update.tokenEnc = encrypt(token);
         update.last4 = token.slice(-4);
+        update.lastError = "";
       }
       const doc = await MeeshoToken.findByIdAndUpdate(req.params.id, update, { new: true }).lean();
       if (!doc) return res.status(404).json({ error: "Token not found." });

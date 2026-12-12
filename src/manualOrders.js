@@ -69,6 +69,17 @@ export function registerManualOrderRoutes(app) {
         filter.entry = e;
       }
       if (req.query.status) filter.status = String(req.query.status);
+      if (req.query.phase) {
+        // Meesho supplier-panel phase; "none" = not found there (yet).
+        const ph = String(req.query.phase);
+        if (ph === "none") filter["orderInfoFromSupplier.phase"] = { $exists: false };
+        else if (["hold", "pending", "ready-to-ship", "shipped"].includes(ph)) filter["orderInfoFromSupplier.phase"] = ph;
+        else return res.status(400).json({ error: "Invalid phase filter." });
+      }
+      if (req.query.supplier) {
+        // Meesho supplier account the order was synced from (exact name).
+        filter["orderInfoFromSupplier.supplierName"] = clip(req.query.supplier, 120);
+      }
       if (req.query.agent) {
         const a = String(req.query.agent);
         if (a === "none") filter.agent = null;
@@ -98,7 +109,14 @@ export function registerManualOrderRoutes(app) {
       ]);
       const sourceCounts = {};
       counts.forEach((c) => (sourceCounts[c._id] = c.count));
-      res.json({ orders, total, page, limit, pages: Math.ceil(total / limit) || 1, sourceCounts });
+      // Supplier accounts seen on synced orders, for the supplier filter.
+      const suppliers = (
+        await Order.distinct("orderInfoFromSupplier.supplierName", {
+          entry: { $in: SEPARATE_ENTRIES },
+          "orderInfoFromSupplier.supplierName": { $nin: [null, ""] },
+        })
+      ).sort();
+      res.json({ orders, total, page, limit, pages: Math.ceil(total / limit) || 1, sourceCounts, suppliers });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: "Failed to load manual orders." });
