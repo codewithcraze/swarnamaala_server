@@ -212,6 +212,41 @@ async function fetchToken(t) {
   return { found, perPhase };
 }
 
+// Same normalisation as the site's send-photos page (trim, no spaces, upper-case).
+function normalizeOrderId(raw) {
+  return String(raw ?? "").trim().replace(/\s+/g, "").toUpperCase();
+}
+
+// A CRM order for a Meesho order the CRM hasn't seen yet. It has no photos
+// until the customer sends them on the send-photos page, which then adds them
+// to this order. Listed in Marketplace orders as "From Meesho sync".
+function newOrderFields(info) {
+  const subs = info.subOrders || [];
+  const qty = subs.reduce((n, s) => n + (Number(s.quantity) || 0), 0) || 1;
+  const placed = info.orderPlacedAt ? new Date(info.orderPlacedAt) : null;
+  return {
+    entry: "meesho-sync",
+    user: null,
+    product: subs[0]?.name || "Custom Photo Magnet",
+    quantity: qty,
+    unitLabel: [subs[0]?.variation, "Meesho"].filter(Boolean).join(" · "),
+    subtotal: 0,
+    gst: 0,
+    total: 0,
+    amount: 0,
+    currency: "INR",
+    paymentMethod: "marketplace",
+    // Paid on Meesho; nothing to collect here.
+    paymentStatus: "paid",
+    status: "pending",
+    images: [],
+    agent: null,
+    adminNotes: [],
+    // Meesho's order date, so the list sorts by when the customer ordered.
+    createdAt: placed && !Number.isNaN(placed.getTime()) ? placed : new Date(),
+  };
+}
+
 let running = null;
 let lastFinished = 0;
 
@@ -240,22 +275,35 @@ async function runSync() {
     report.push(entry);
   }
 
-  // Save onto matching orders (Meesho orders only).
+  // Save onto the matching CRM order, creating it if it doesn't exist yet.
+  // Order IDs are stored upper-case, the same way the send-photos page saves
+  // them, so a later upload for the same Meesho order lands on this order.
   let matched = 0;
-  const nums = [...all.keys()];
-  if (nums.length) {
-    const existing = await Order.find({ source: "meesho", externalOrderId: { $in: nums } })
-      .select("externalOrderId")
-      .lean();
-    const known = new Set(existing.map((o) => String(o.externalOrderId)));
-    const ops = [...known].map((num) => ({
-      updateMany: {
-        filter: { source: "meesho", externalOrderId: num },
-        update: { $set: { orderInfoFromSupplier: all.get(num) } },
+  let created = 0;
+  let failed = 0;
+  if (all.size) {
+    const ops = [...all].map(([num, info]) => ({
+      updateOne: {
+        filter: { source: "meesho", externalOrderId: normalizeOrderId(num) },
+        update: { $set: { orderInfoFromSupplier: info, updatedAt: new Date() }, $setOnInsert: newOrderFields(info) },
+        upsert: true,
       },
     }));
-    if (ops.length) await Order.bulkWrite(ops, { ordered: false });
-    matched = known.size;
+    try {
+      // timestamps: false because createdAt/updatedAt are set above (Meesho's
+      // order date on insert); Mongoose would otherwise overwrite createdAt.
+      const r = await Order.bulkWrite(ops, { ordered: false, timestamps: false });
+      created = r.upsertedCount ?? 0;
+      matched = r.matchedCount ?? 0;
+    } catch (err) {
+      // A duplicate key here means the order was created at the same moment
+      // (e.g. by a send-photos upload); the next sync will update it.
+      const r = err?.result;
+      created = r?.upsertedCount ?? r?.nUpserted ?? 0;
+      matched = r?.matchedCount ?? r?.nMatched ?? 0;
+      failed = all.size - created - matched;
+      if (err?.code !== 11000 && !(err?.writeErrors || []).every((w) => w.code === 11000)) throw err;
+    }
   }
 
   lastFinished = Date.now();
@@ -266,7 +314,10 @@ async function runSync() {
     tokens: report,
     fetched: all.size,
     matched,
-    unmatched: all.size - matched,
+    created,
+    failed,
+    // Kept for older CRM pages: everything is now matched or created.
+    unmatched: failed,
   };
 }
 

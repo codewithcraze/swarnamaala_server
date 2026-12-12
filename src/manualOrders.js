@@ -13,7 +13,7 @@ export const MANUAL_SOURCES = ["meesho", "flipkart", "amazon", "self"];
 // Orders shown in this section instead of the main Orders list:
 // "manual" = typed in from the CRM, "photo-link" = sent through the site's
 // public send-photos page.
-export const SEPARATE_ENTRIES = ["manual", "photo-link"];
+export const SEPARATE_ENTRIES = ["manual", "photo-link", "meesho-sync"];
 const STATUSES = ["pending", "processing", "shipped", "delivered", "cancelled"];
 const PAYMENTS = ["unpaid", "paid", "failed", "refunded"];
 const MAX_PHOTOS = 200;

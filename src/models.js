@@ -75,6 +75,8 @@ const OrderSchema = new Schema(
     // packet id, label status, dispatch date...). Refreshed by the sync in
     // meeshoSync.js; matched to this order by externalOrderId.
     orderInfoFromSupplier: Schema.Types.Mixed,
+    // When the customer last sent photos through the site's send-photos page.
+    photosSubmittedAt: Date,
     // Admin email that created a manual order.
     createdBy: String,
     images: [String],
