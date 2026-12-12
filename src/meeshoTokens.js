@@ -31,11 +31,11 @@ function decrypt(stored) {
   return Buffer.concat([d.update(data), d.final()]).toString("utf8");
 }
 
-// Normalise what was pasted: trim, drop a leading "Bearer ", reject whitespace.
+// No format checks: the token is saved exactly as pasted (only leading and
+// trailing whitespace is trimmed). Empty input is the only thing rejected.
 function cleanToken(raw) {
-  let t = String(raw ?? "").trim().replace(/^bearer\s+/i, "");
-  if (!t || t.length < 8 || t.length > 4096 || /\s/.test(t)) return null;
-  return t;
+  const t = String(raw ?? "").trim();
+  return t || null;
 }
 
 const publicView = (t) => ({
@@ -86,7 +86,7 @@ export function registerMeeshoTokenRoutes(app) {
       const label = clip(b.label, 60);
       if (!label) return res.status(400).json({ error: "Give the token a name, e.g. the Meesho account it belongs to." });
       const token = cleanToken(b.token);
-      if (!token) return res.status(400).json({ error: "Paste a valid token (no spaces, at least 8 characters)." });
+      if (!token) return res.status(400).json({ error: "Paste the token." });
 
       const doc = await MeeshoToken.create({
         label,
@@ -118,7 +118,7 @@ export function registerMeeshoTokenRoutes(app) {
       if (b.active !== undefined) update.active = !!b.active;
       if (b.token) {
         const token = cleanToken(b.token);
-        if (!token) return res.status(400).json({ error: "Paste a valid token (no spaces, at least 8 characters)." });
+        if (!token) return res.status(400).json({ error: "Paste the token." });
         update.tokenEnc = encrypt(token);
         update.last4 = token.slice(-4);
       }
