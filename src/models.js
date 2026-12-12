@@ -205,6 +205,24 @@ const AgentSchema = new Schema(
 );
 AgentSchema.index({ name: 1 }, { unique: true, collation: { locale: "en", strength: 2 } });
 
+// API tokens used by the CRM to call Meesho's backend. The token itself is
+// stored encrypted (AES-256-GCM, see meeshoTokens.js) and never sent back to
+// the browser; the CRM only sees the label and the last 4 characters.
+const MeeshoTokenSchema = new Schema(
+  {
+    label: { type: String, required: true, trim: true },
+    tokenEnc: { type: String, required: true, select: false },
+    last4: String,
+    note: { type: String, trim: true },
+    active: { type: Boolean, default: true },
+    createdBy: String,
+    lastUsedAt: Date,
+  },
+  { timestamps: true }
+);
+MeeshoTokenSchema.index({ label: 1 }, { unique: true, collation: { locale: "en", strength: 2 } });
+
+export const MeeshoToken = models.MeeshoToken || model("MeeshoToken", MeeshoTokenSchema);
 export const Agent = models.Agent || model("Agent", AgentSchema);
 export const User = models.User || model("User", UserSchema);
 export const Campaign = models.Campaign || model("Campaign", CampaignSchema);

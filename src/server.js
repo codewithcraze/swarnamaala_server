@@ -14,6 +14,7 @@ import { ZipArchive } from "archiver";
 import { registerCampaignRoutes } from "./campaigns.js";
 import { registerAgentRoutes } from "./agents.js";
 import { registerManualOrderRoutes, SEPARATE_ENTRIES } from "./manualOrders.js";
+import { registerMeeshoTokenRoutes } from "./meeshoTokens.js";
 import mongoose from "mongoose";
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 10 * 1024 * 1024 } });
@@ -25,7 +26,7 @@ app.set("trust proxy", 1);
 app.use(express.json({ limit: "2mb" }));
 app.use(
   cors({
-    origin: process.env.CRM_FRONTEND_ORIGIN?.split(",") ?? "*",
+    origin: "*",
   })
 );
 
@@ -1043,6 +1044,7 @@ app.delete("/api/blogs/:id", requireAdmin, async (req, res) => {
 registerCampaignRoutes(app);
 registerAgentRoutes(app);
 registerManualOrderRoutes(app);
+registerMeeshoTokenRoutes(app);
 
 connectDB(MONGODB_URI).then(() => {
   app.listen(PORT, () => console.log(`[crm] API listening on http://localhost:${PORT}`));
