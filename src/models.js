@@ -69,6 +69,8 @@ const OrderSchema = new Schema(
     entry: { type: String, index: true },
     // Phone for manual orders without an account (name is in customerName).
     customerPhone: String,
+    // Email a guest gave at checkout on the site's /ads page (entry "guest").
+    customerEmail: String,
     // Shipping label PDF uploaded with a manual order (S3 proxy URL).
     labelUrl: String,
     // Fulfilment info pulled from the Meesho supplier panel (phase, AWB,
