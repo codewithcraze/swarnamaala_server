@@ -77,6 +77,10 @@ const OrderSchema = new Schema(
     orderInfoFromSupplier: Schema.Types.Mixed,
     // When the customer last sent photos through the site's send-photos page.
     photosSubmittedAt: Date,
+    // Archived orders are hidden from the CRM order lists (unless asked for)
+    // and left alone by the Meesho sync.
+    archived: { type: Boolean, default: false, index: true },
+    archivedAt: Date,
     // Admin email that created a manual order.
     createdBy: String,
     images: [String],

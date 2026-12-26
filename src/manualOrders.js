@@ -14,6 +14,12 @@ export const MANUAL_SOURCES = ["meesho", "flipkart", "amazon", "self"];
 // "manual" = typed in from the CRM, "photo-link" = sent through the site's
 // public send-photos page.
 export const SEPARATE_ENTRIES = ["manual", "photo-link", "meesho-sync"];
+
+// Order-list filter for the ?archived= query: "only" = archived orders only,
+// anything else = hide archived orders (the default view).
+export function archivedFilter(value) {
+  return String(value || "") === "only" ? { archived: true } : { archived: { $ne: true } };
+}
 const STATUSES = ["pending", "processing", "shipped", "delivered", "cancelled"];
 const PAYMENTS = ["unpaid", "paid", "failed", "refunded"];
 const MAX_PHOTOS = 200;
@@ -57,7 +63,8 @@ export function registerManualOrderRoutes(app) {
   app.get("/api/manual-orders", requireAdmin, async (req, res) => {
     try {
       const { page, limit, skip } = parsePagination(req.query);
-      const filter = { entry: { $in: SEPARATE_ENTRIES } };
+      // Archived orders are left out unless ?archived=only.
+      const filter = { entry: { $in: SEPARATE_ENTRIES }, ...archivedFilter(req.query.archived) };
       if (req.query.source) {
         const s = String(req.query.source);
         if (!/^[a-z0-9_-]{1,30}$/.test(s)) return res.status(400).json({ error: "Invalid source filter." });
@@ -76,6 +83,13 @@ export function registerManualOrderRoutes(app) {
         else if (["hold", "pending", "ready-to-ship", "shipped"].includes(ph)) filter["orderInfoFromSupplier.phase"] = ph;
         else return res.status(400).json({ error: "Invalid phase filter." });
       }
+      if (req.query.packet) {
+        // Meesho packet ID: "yes" = has one, "no" = missing (also covers orders not synced yet).
+        const pk = String(req.query.packet);
+        if (pk === "yes") filter["orderInfoFromSupplier.packetId"] = { $nin: [null, ""] };
+        else if (pk === "no") filter["orderInfoFromSupplier.packetId"] = { $in: [null, ""] };
+        else return res.status(400).json({ error: "Invalid packet filter." });
+      }
       if (req.query.supplier) {
         // Meesho supplier account the order was synced from (exact name).
         filter["orderInfoFromSupplier.supplierName"] = clip(req.query.supplier, 120);
@@ -92,7 +106,7 @@ export function registerManualOrderRoutes(app) {
         filter.$or = [{ customerName: rx }, { customerPhone: rx }, { externalOrderId: rx }];
       }
 
-      const [orders, total, counts] = await Promise.all([
+      const [orders, total, counts, archivedCount] = await Promise.all([
         Order.find(filter)
           .select("-adminNotes -adminNote")
           .populate("user", "name email phone")
@@ -103,9 +117,11 @@ export function registerManualOrderRoutes(app) {
           .lean(),
         Order.countDocuments(filter),
         Order.aggregate([
-          { $match: { entry: { $in: SEPARATE_ENTRIES } } },
+          // Tab counts follow the archived view being shown.
+          { $match: { entry: { $in: SEPARATE_ENTRIES }, ...archivedFilter(req.query.archived) } },
           { $group: { _id: "$source", count: { $sum: 1 } } },
         ]),
+        Order.countDocuments({ entry: { $in: SEPARATE_ENTRIES }, archived: true }),
       ]);
       const sourceCounts = {};
       counts.forEach((c) => (sourceCounts[c._id] = c.count));
@@ -116,7 +132,7 @@ export function registerManualOrderRoutes(app) {
           "orderInfoFromSupplier.supplierName": { $nin: [null, ""] },
         })
       ).sort();
-      res.json({ orders, total, page, limit, pages: Math.ceil(total / limit) || 1, sourceCounts, suppliers });
+      res.json({ orders, total, page, limit, pages: Math.ceil(total / limit) || 1, sourceCounts, suppliers, archivedCount });
     } catch (err) {
       console.error(err);
       res.status(500).json({ error: "Failed to load manual orders." });

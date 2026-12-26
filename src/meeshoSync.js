@@ -138,6 +138,45 @@ const subOrderView = (s) => ({
   sellerDelay: s.seller_delay,
 });
 
+// Meesho carrier_id values seen in responses (fallback when the key has no name).
+const CARRIER_NAMES = { 1: "Delhivery", 4: "Xpress Bees", 19: "Valmo" };
+// Words in a grouping key that describe the shipment, not the courier.
+const SHIPMENT_WORDS = new Set(["FORWARD", "REVERSE", "RETURN", "RTO"]);
+
+// Courier names in grouping keys that should be shown under another name.
+// Meesho's own logistics is Valmo.
+const COURIER_ALIASES = {
+  "MEESHO LOGISTICS": "Valmo",
+  "MEESHO LOGISTIC": "Valmo",
+  MEESHO: "Valmo",
+  VALMO: "Valmo",
+};
+
+const titleCase = (s) => s.toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase());
+
+// Courier of a shipment group, from its grouping_key:
+//   1490844703131755_DELHIVERY_1_1    -> Delhivery
+//   134096203817120_XPRESS_BEES_1_1   -> Xpress Bees
+//   361040882822235460_1_FORWARD_1_1  -> Valmo (key has only FORWARD, no courier name)
+// A FORWARD-only key is treated as Valmo once the label exists (AWB assigned);
+// before that no courier has been picked yet, so it returns null.
+export function courierFromGroup(g) {
+  // Keep letter-only words: drops numbers and AWBs, which can mix letters and
+  // digits (VL0086389015184, SF4676238027FPL).
+  const words = String(g?.grouping_key || "")
+    .toUpperCase()
+    .split("_")
+    .filter((p) => /^[A-Z]+$/.test(p));
+  const nameWords = words.filter((w) => !SHIPMENT_WORDS.has(w));
+  if (nameWords.length) {
+    const name = nameWords.join(" ");
+    return COURIER_ALIASES[name] || titleCase(name);
+  }
+  if (CARRIER_NAMES[g?.carrier_id]) return CARRIER_NAMES[g.carrier_id];
+  if (words.includes("FORWARD") && g?.awb) return "Valmo";
+  return null;
+}
+
 // One response page -> [[orderNum, info], ...]. Also used by the tests.
 // `source` = { tokenLabel, supplierName, supplierIdentifier, supplierId } of
 // the Meesho account the order came from.
@@ -161,6 +200,8 @@ export function mapGroups(data, phaseType, source, fetchedAt = new Date()) {
           isManifested: g.is_manifested ?? null,
           isPreManifested: g.is_pre_manifested ?? null,
           groupingKey: g.grouping_key || null,
+          courier: courierFromGroup(g),
+          carrierId: g.carrier_id ?? null,
           orderPlacedAt: o.created_iso || null,
           subOrders: (o.sub_orders || []).map(subOrderView),
           productImage: (o.sub_orders || []).find((s) => s.image)?.image || null,
@@ -281,6 +322,21 @@ async function runSync() {
   let matched = 0;
   let created = 0;
   let failed = 0;
+  let skippedArchived = 0;
+  // Archived orders are left alone: not updated, and not created again.
+  const archivedNums = new Set(
+    (
+      await Order.find({ source: "meesho", archived: true, externalOrderId: { $in: [...all.keys()].map(normalizeOrderId) } })
+        .select("externalOrderId")
+        .lean()
+    ).map((o) => String(o.externalOrderId))
+  );
+  for (const num of [...all.keys()]) {
+    if (archivedNums.has(normalizeOrderId(num))) {
+      all.delete(num);
+      skippedArchived++;
+    }
+  }
   if (all.size) {
     const ops = [...all].map(([num, info]) => ({
       updateOne: {
@@ -312,10 +368,11 @@ async function runSync() {
     startedAt,
     finishedAt: new Date(),
     tokens: report,
-    fetched: all.size,
+    fetched: all.size + skippedArchived,
     matched,
     created,
     failed,
+    skippedArchived,
     // Kept for older CRM pages: everything is now matched or created.
     unmatched: failed,
   };

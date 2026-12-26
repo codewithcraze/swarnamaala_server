@@ -13,7 +13,8 @@ import multer from "multer";
 import { ZipArchive } from "archiver";
 import { registerCampaignRoutes } from "./campaigns.js";
 import { registerAgentRoutes } from "./agents.js";
-import { registerManualOrderRoutes, SEPARATE_ENTRIES } from "./manualOrders.js";
+import { registerManualOrderRoutes, SEPARATE_ENTRIES, archivedFilter } from "./manualOrders.js";
+import { registerOrderPhotoRoutes } from "./orderPhotos.js";
 import { registerMeeshoTokenRoutes } from "./meeshoTokens.js";
 import { registerMeeshoSyncRoutes } from "./meeshoSync.js";
 import mongoose from "mongoose";
@@ -155,7 +156,8 @@ app.get("/api/orders", requireAdmin, async (req, res) => {
     const { page, limit, skip } = parsePagination(req.query);
 
     // Manual and send-photos orders have their own CRM section (/api/manual-orders).
-    const filter = { entry: { $nin: SEPARATE_ENTRIES } };
+    // Archived orders are left out unless ?archived=only.
+    const filter = { entry: { $nin: SEPARATE_ENTRIES }, ...archivedFilter(req.query.archived) };
     if (req.query.status) filter.status = String(req.query.status);
     if (req.query.paymentStatus) filter.paymentStatus = String(req.query.paymentStatus);
     // Order source: "website" (incl. older orders without a source) or a platform id.
@@ -189,8 +191,9 @@ app.get("/api/orders", requireAdmin, async (req, res) => {
         .lean(),
       Order.countDocuments(filter),
     ]);
+    const archivedCount = await Order.countDocuments({ entry: { $nin: SEPARATE_ENTRIES }, archived: true });
 
-    res.json({ orders, total, page, limit, pages: Math.ceil(total / limit) || 1 });
+    res.json({ orders, total, page, limit, pages: Math.ceil(total / limit) || 1, archivedCount });
   } catch (err) {
     console.error(err);
     res.status(500).json({ error: "Failed to load orders." });
@@ -1045,6 +1048,7 @@ app.delete("/api/blogs/:id", requireAdmin, async (req, res) => {
 registerCampaignRoutes(app);
 registerAgentRoutes(app);
 registerManualOrderRoutes(app);
+registerOrderPhotoRoutes(app);
 registerMeeshoTokenRoutes(app);
 registerMeeshoSyncRoutes(app);
 
